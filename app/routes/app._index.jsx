@@ -3,7 +3,7 @@ import { useFetcher } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
-
+import { prisma } from "../db.server";
 export const loader = async ({ request }) => {
   await authenticate.admin(request);
 
@@ -12,51 +12,52 @@ export const loader = async ({ request }) => {
 
 export const action = async ({ request }) => {
   const { admin } = await authenticate.admin(request);
-  const color = ["Red", "Orange", "Yellow", "Green"][
-    Math.floor(Math.random() * 4)
-  ];
+  const color = ["Red", "Orange", "Yellow", "Green"][Math.floor(Math.random() * 4)];
+  
+  // 1. Let's intercept the hardcoded data here. Change the title generation logic.
   const response = await admin.graphql(
     `#graphql
-      mutation populateProduct($product: ProductCreateInput!) {
-        productCreate(product: $product) {
-          product {
-            id
-            title
-            handle
-            status
-            variants(first: 10) {
-              edges {
-                node {
-                  id
-                  price
-                  barcode
-                  createdAt
-                }
+    mutation populateProduct($input: ProductInput!) {
+      productCreate(input: $input) {
+        product {
+          id
+          title
+          variants(first: 1) {
+            edges {
+              node {
+                id
               }
-            }
-            demoInfo: metafield(namespace: "$app", key: "demo_info") {
-              jsonValue
             }
           }
         }
-      }`,
+      }
+    }`,
     {
       variables: {
-        product: {
-          title: `${color} Snowboard`,
-          metafields: [
-            {
-              namespace: "$app",
-              key: "demo_info",
-              value: "Created by React Router Template",
-            },
-          ],
+        input: {
+          title: `Custom Engineered Product - ${color}`,
+          descriptionHtml: "<strong>Built via custom GraphQL action injection.</strong>",
+          tags: ["Development", "API-Generated", "Backend-Sync"]
         },
       },
     },
   );
   const responseJson = await response.json();
   const product = responseJson.data.productCreate.product;
+  // --- NEW: Persist the sync event to your local database ---
+  try {
+    await prisma.syncLog.create({
+      data: {
+        productId: product.id,
+        productName: product.title,
+        status: "SUCCESS"
+      }
+    });
+    console.log(`Database write successful for ${product.title}`);
+  } catch (error) {
+    console.error("Database write failed:", error);
+  }
+  // ----------------------------------------------------------
   const variantId = product.variants.edges[0].node.id;
   const variantResponse = await admin.graphql(
     `#graphql
